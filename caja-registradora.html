@@ -1,0 +1,356 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Caja Registradora</title>
+<meta name="claude:search" content="Caja registradora para celular de supermercado. Escanea códigos de barras con la cámara, toma precios de una lista de productos importada desde una planilla CSV, suma el total y calcula el vuelto.">
+<style>
+:root{--bg:#f4f5f7;--card:#fff;--txt:#1d1f23;--mut:#6b7280;--pri:#16a34a;--danger:#dc2626;--line:#e5e7eb;color-scheme:light}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){--bg:#0f1115;--card:#181b21;--txt:#f1f2f4;--mut:#9aa1ad;--pri:#22c55e;--danger:#f87171;--line:#2a2f38;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#0f1115;--card:#181b21;--txt:#f1f2f4;--mut:#9aa1ad;--pri:#22c55e;--danger:#f87171;--line:#2a2f38;color-scheme:dark}
+*{box-sizing:border-box}
+html,body{height:100%}
+body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",sans-serif;background:var(--bg);color:var(--txt);padding-top:env(safe-area-inset-top,0px)}
+header{background:var(--pri);color:#fff;padding:14px 16px;font-weight:700;font-size:18px;position:sticky;top:env(safe-area-inset-top,0px);z-index:5}
+main{padding:12px 12px calc(84px + env(safe-area-inset-bottom,0px));max-width:620px;margin:0 auto}
+.card{background:var(--card);border-radius:14px;padding:12px;margin-bottom:12px}
+button{font:inherit;border:0;border-radius:10px;padding:12px 14px;background:var(--pri);color:#fff;font-weight:600;cursor:pointer}
+button:disabled{opacity:.4}
+button.sec{background:var(--line);color:var(--txt)}
+button.dan{background:var(--danger)}
+button.mini{padding:6px 10px;font-size:15px}
+input{font:inherit;padding:12px;border:1px solid var(--line);border-radius:10px;background:var(--bg);color:var(--txt);width:100%}
+.row{display:flex;gap:8px;align-items:center}
+.row>input{flex:1;min-width:0}
+video{width:100%;border-radius:12px;background:#000;max-height:260px;margin-bottom:8px}
+.item{display:flex;align-items:center;gap:6px;padding:10px 0;border-bottom:1px solid var(--line)}
+.item .n{flex:1;min-width:0;overflow-wrap:anywhere}
+.mut{color:var(--mut);font-size:13px}
+.sub{min-width:78px;text-align:right;font-weight:700}
+.total{font-size:36px;font-weight:800;text-align:center;margin:10px 0}
+.hidden{display:none!important}
+nav{position:fixed;bottom:0;left:0;right:0;display:flex;background:var(--card);border-top:1px solid var(--line);padding-bottom:env(safe-area-inset-bottom,0px)}
+nav button{flex:1;border-radius:0;background:transparent;color:var(--mut)}
+nav button.on{color:var(--pri)}
+dialog{border:0;border-radius:16px;background:var(--card);color:var(--txt);width:min(92vw,420px);padding:18px}
+dialog::backdrop{background:rgba(0,0,0,.5)}
+.vuelto{font-size:30px;font-weight:800;text-align:center;min-height:40px;margin:8px 0}
+.ok{color:var(--pri)}
+.bad{color:var(--danger)}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0}
+</style>
+</head>
+<body>
+<header>🧾 Caja Registradora</header>
+
+<main>
+  <div id="vVenta">
+    <div class="card">
+      <video id="video" playsinline muted class="hidden"></video>
+      <div class="row">
+        <button id="btnCam" onclick="toggleCamara()">📷 Escanear</button>
+        <input id="manual" placeholder="Código de barras" inputmode="numeric">
+        <button class="sec" onclick="agregarManual()">+</button>
+      </div>
+      <p id="msg" class="mut"></p>
+    </div>
+
+    <div class="card">
+      <div id="lista"></div>
+      <p id="vacio" class="mut">Todavía no hay productos cargados.</p>
+      <div class="total" id="totalTxt">$0</div>
+      <button id="btnCobrar" style="width:100%" onclick="abrirCobro()" disabled>Cobrar</button>
+      <button class="sec" style="width:100%;margin-top:8px" onclick="nuevaVenta()">Cancelar venta</button>
+    </div>
+  </div>
+
+  <div id="vProd" class="hidden">
+    <div class="card">
+      <p>Productos cargados: <b id="cantProd">0</b></p>
+      <p class="mut">Importá tu planilla de Google Sheets: Archivo → Descargar → Valores separados por comas (.csv). Tiene que tener columnas: <b>codigo</b>, <b>nombre</b> y <b>precio</b>.</p>
+      <input type="file" accept=".csv,text/csv" onchange="importarCSV(this.files[0])">
+      <p id="impMsg" class="mut"></p>
+      <button class="sec" style="width:100%;margin-top:8px" onclick="borrarProductos()">Borrar lista de productos</button>
+    </div>
+  </div>
+</main>
+
+<nav>
+  <button id="tabVenta" class="on" onclick="ir('venta')">🛒 Venta</button>
+  <button id="tabProd" onclick="ir('prod')">📋 Productos</button>
+</nav>
+
+<dialog id="dlgNuevo">
+  <h3 style="margin-top:0">Producto no encontrado</h3>
+  <p class="mut">Código: <b id="nCod"></b></p>
+  <input id="nNombre" placeholder="Nombre del producto" style="margin-bottom:8px">
+  <input id="nPrecio" placeholder="Precio (ej: 1250 o 1.250,50)" inputmode="decimal">
+  <div class="row" style="margin-top:14px;justify-content:flex-end">
+    <button class="sec" onclick="document.getElementById('dlgNuevo').close()">Cancelar</button>
+    <button onclick="guardarNuevo()">Guardar y agregar</button>
+  </div>
+</dialog>
+
+<dialog id="dlgCobro">
+  <h3 style="margin-top:0">Cobrar</h3>
+  <div class="mut">Total a pagar</div>
+  <div class="total" id="cTotal">$0</div>
+  <label class="mut">Dinero recibido del cliente</label>
+  <input id="recibido" inputmode="decimal" placeholder="0" oninput="calcVuelto()" style="margin-top:4px">
+  <div class="chips">
+    <button class="sec mini" onclick="sumarRecibido(1000)">+1.000</button>
+    <button class="sec mini" onclick="sumarRecibido(2000)">+2.000</button>
+    <button class="sec mini" onclick="sumarRecibido(5000)">+5.000</button>
+    <button class="sec mini" onclick="sumarRecibido(10000)">+10.000</button>
+    <button class="sec mini" onclick="sumarRecibido(20000)">+20.000</button>
+    <button class="sec mini" onclick="pagoExacto()">Exacto</button>
+    <button class="sec mini" onclick="document.getElementById('recibido').value='';calcVuelto()">Limpiar</button>
+  </div>
+  <div id="resVuelto" class="vuelto"></div>
+  <div class="row" style="justify-content:flex-end;margin-top:12px">
+    <button class="sec" onclick="document.getElementById('dlgCobro').close()">Volver</button>
+    <button id="btnFin" onclick="accionFin()">Finalizar venta</button>
+  </div>
+</dialog>
+
+<script>
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const round2 = n => Math.round(n * 100) / 100;
+const fmt = n => '$' + round2(n).toLocaleString('es-AR', {minimumFractionDigits: 0, maximumFractionDigits: 2});
+
+let productos = {};
+try { productos = JSON.parse(localStorage.getItem('cr_prod') || '{}'); } catch (e) {}
+let venta = [];
+let TOTAL = 0;
+let cobrado = false;
+let stream = null, detector = null, ultimo = null, ultimoT = 0;
+
+function guardarProd() { try { localStorage.setItem('cr_prod', JSON.stringify(productos)); } catch (e) {} }
+
+function normH(s) { return String(s).replace(/\ufeff/g, '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim(); }
+function normC(s) { return String(s).replace(/\s/g, '').trim(); }
+
+function parsePrecio(s) {
+  s = String(s || '').replace(/[$\s]/g, '');
+  if (s.includes(',') && s.includes('.')) s = s.replace(/\./g, '').replace(',', '.');
+  else if (s.includes(',')) s = s.replace(',', '.');
+  return round2(parseFloat(s) || 0);
+}
+
+function parseCSV(t) {
+  const filas = []; let fila = [], campo = '', q = false;
+  for (let i = 0; i < t.length; i++) {
+    const c = t[i];
+    if (q) {
+      if (c === '"') { if (t[i + 1] === '"') { campo += '"'; i++; } else q = false; }
+      else campo += c;
+    } else {
+      if (c === '"') q = true;
+      else if (c === ',' || c === ';') { fila.push(campo); campo = ''; }
+      else if (c === '\n' || c === '\r') {
+        if (c === '\r' && t[i + 1] === '\n') i++;
+        fila.push(campo); filas.push(fila); fila = []; campo = '';
+      } else campo += c;
+    }
+  }
+  if (campo || fila.length) { fila.push(campo); filas.push(fila); }
+  return filas.filter(f => f.some(x => x.trim()));
+}
+
+async function importarCSV(file) {
+  if (!file) return;
+  const filas = parseCSV(await file.text());
+  if (filas.length < 2) { $('impMsg').textContent = 'El archivo está vacío.'; return; }
+  const h = filas[0].map(normH);
+  const iC = h.findIndex(x => /codigo|barra|ean|sku/.test(x));
+  const iN = h.findIndex(x => /nombre|producto|descrip/.test(x));
+  const iP = h.findIndex(x => /precio/.test(x));
+  if (iC < 0 || iP < 0) { $('impMsg').textContent = 'No encontré las columnas "codigo" y "precio".'; return; }
+  let n = 0;
+  for (const f of filas.slice(1)) {
+    const cod = normC(f[iC] || '');
+    if (!cod) continue;
+    productos[cod] = { nombre: (iN >= 0 && f[iN]) ? f[iN].trim() : 'Producto ' + cod, precio: parsePrecio(f[iP]) };
+    n++;
+  }
+  guardarProd(); pintarProd();
+  $('impMsg').textContent = 'Importados ' + n + ' productos.';
+}
+
+function pintarProd() { $('cantProd').textContent = Object.keys(productos).length; }
+function borrarProductos() { productos = {}; guardarProd(); pintarProd(); $('impMsg').textContent = 'Lista borrada.'; }
+
+function agregar(cod) {
+  cod = normC(cod);
+  if (!cod) return;
+  const p = productos[cod];
+  if (!p) {
+    $('nCod').textContent = cod;
+    $('nNombre').value = ''; $('nPrecio').value = '';
+    $('dlgNuevo').dataset.cod = cod;
+    $('dlgNuevo').showModal();
+    return;
+  }
+  const it = venta.find(i => i.cod === cod);
+  if (it) it.cant++;
+  else venta.push({ cod, nombre: p.nombre, precio: p.precio, cant: 1 });
+  if (navigator.vibrate) navigator.vibrate(60);
+  $('msg').textContent = 'Agregado: ' + p.nombre;
+  pintar();
+}
+
+function guardarNuevo() {
+  const cod = $('dlgNuevo').dataset.cod;
+  const nombre = $('nNombre').value.trim();
+  const precio = parsePrecio($('nPrecio').value);
+  if (!nombre || !(precio > 0)) { $('msg').textContent = 'Completá nombre y precio válido.'; return; }
+  productos[cod] = { nombre, precio };
+  guardarProd(); pintarProd();
+  $('dlgNuevo').close();
+  agregar(cod);
+}
+
+function agregarManual() { agregar($('manual').value); $('manual').value = ''; }
+$('manual').addEventListener('keydown', e => { if (e.key === 'Enter') agregarManual(); });
+
+async function toggleCamara() {
+  if (stream) { detener(); return; }
+  if (!('BarcodeDetector' in window)) {
+    $('msg').textContent = 'Este navegador no puede leer códigos con la cámara. Escribí el código a mano.';
+    return;
+  }
+  try {
+    detector = new BarcodeDetector({ formats: ['ean_13', 'ean_8', 'upc_a', 'upc_e', 'code_128', 'code_39', 'itf', 'qr_code'] });
+    stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' } }, audio: false });
+    const v = $('video');
+    v.srcObject = stream;
+    v.classList.remove('hidden');
+    await v.play();
+    $('btnCam').textContent = '⏹ Detener';
+    leer();
+  } catch (e) {
+    $('msg').textContent = 'No pude abrir la cámara: ' + e.message;
+    detener();
+  }
+}
+
+function detener() {
+  if (stream) stream.getTracks().forEach(t => t.stop());
+  stream = null;
+  $('video').classList.add('hidden');
+  $('btnCam').textContent = '📷 Escanear';
+}
+
+async function leer() {
+  const v = $('video');
+  while (stream) {
+    try {
+      if (v.readyState >= 2 && !$('dlgNuevo').open) {
+        const r = await detector.detect(v);
+        if (r.length) {
+          const c = r[0].rawValue;
+          const ahora = Date.now();
+          if (c !== ultimo || ahora - ultimoT > 2500) { ultimo = c; ultimoT = ahora; agregar(c); }
+        }
+      }
+    } catch (e) {}
+    await new Promise(r => setTimeout(r, 200));
+  }
+}
+
+function cambiar(i, d) {
+  venta[i].cant += d;
+  if (venta[i].cant <= 0) venta.splice(i, 1);
+  pintar();
+}
+function quitar(i) { venta.splice(i, 1); pintar(); }
+
+function pintar() {
+  const l = $('lista');
+  l.innerHTML = '';
+  let total = 0;
+  venta.forEach((it, i) => {
+    const sub = round2(it.precio * it.cant);
+    total += sub;
+    l.insertAdjacentHTML('beforeend',
+      `<div class="item">
+        <div class="n">${esc(it.nombre)}<div class="mut">${fmt(it.precio)} c/u</div></div>
+        <button class="sec mini" onclick="cambiar(${i},-1)">−</button>
+        <b>${it.cant}</b>
+        <button class="sec mini" onclick="cambiar(${i},1)">+</button>
+        <div class="sub">${fmt(sub)}</div>
+        <button class="dan mini" onclick="quitar(${i})">✕</button>
+      </div>`);
+  });
+  TOTAL = round2(total);
+  $('totalTxt').textContent = fmt(TOTAL);
+  $('vacio').classList.toggle('hidden', venta.length > 0);
+  $('btnCobrar').disabled = venta.length === 0;
+}
+
+function nuevaVenta() {
+  venta = [];
+  ultimo = null;
+  $('msg').textContent = '';
+  pintar();
+}
+
+function abrirCobro() {
+  if (!venta.length) return;
+  $('cTotal').textContent = fmt(TOTAL);
+  $('recibido').value = '';
+  calcVuelto();
+  $('dlgCobro').showModal();
+}
+
+function calcVuelto() {
+  cobrado = false;
+  $('btnFin').textContent = 'Finalizar venta';
+  const r = parsePrecio($('recibido').value);
+  const el = $('resVuelto');
+  if (!$('recibido').value) { el.textContent = ''; el.className = 'vuelto'; return; }
+  const dif = round2(r - TOTAL);
+  if (dif < 0) { el.className = 'vuelto bad'; el.textContent = 'Faltan ' + fmt(-dif); }
+  else { el.className = 'vuelto ok'; el.textContent = 'Vuelto: ' + fmt(dif); }
+}
+
+function sumarRecibido(n) {
+  const actual = parsePrecio($('recibido').value);
+  $('recibido').value = round2(actual + n);
+  calcVuelto();
+}
+
+function pagoExacto() {
+  $('recibido').value = TOTAL;
+  calcVuelto();
+}
+
+function accionFin() {
+  if (cobrado) {
+    $('dlgCobro').close();
+    nuevaVenta();
+    cobrado = false;
+    $('btnFin').textContent = 'Finalizar venta';
+    return;
+  }
+  const r = parsePrecio($('recibido').value);
+  calcVuelto();
+  if (r < TOTAL) return;
+  cobrado = true;
+  $('btnFin').textContent = 'Nueva venta';
+}
+
+function ir(v) {
+  $('vVenta').classList.toggle('hidden', v !== 'venta');
+  $('vProd').classList.toggle('hidden', v !== 'prod');
+  $('tabVenta').classList.toggle('on', v === 'venta');
+  $('tabProd').classList.toggle('on', v === 'prod');
+}
+
+pintar();
+pintarProd();
+</script>
+</body>
+</html>
